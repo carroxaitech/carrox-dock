@@ -29,10 +29,11 @@ my-product/
 {
   "schema": 1,
   "id": "my-agent",
-  "name": "My Claude Launcher",
+  "name": "My Agent Launcher",
   "version": "1.0.0",
+  "agent": "claude",
   "exeName": "my-agent.exe",
-  "windowTitle": "my-claude",
+  "windowTitle": "my-agent",
   "hubUrl": "wss://dock.example.com/agent",
   "profile": {
     "dir": "profiles",
@@ -48,13 +49,15 @@ my-product/
   "update": {
     "coreRepo": "carroxaitech/carrox-dock",
     "productRepo": "your-org/my-product",
-    "coreVersionRange": "^1.3.0"
+    "coreVersionRange": "^2.0.0"
   },
   "launcher": {
     "closeAfterOpen": true
   }
 }
 ```
+
+> **构建 Antigravity (`agy`) 专属产品**：只需将 `"agent"` 设为 `"agy"` 并**省略 `profile` 字段**，即可自动跳过 API Key/模板校验，直接复用用户本机的 `agy` 官方登录态。
 
 ## 双轨独立自更新
 

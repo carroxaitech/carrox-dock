@@ -4,11 +4,11 @@ Hub 负责托管手机端 PWA 静态页面并转发端到端加密的 WebSocket 
 
 ## 1. 下载发布包
 
-从 [Releases](https://github.com/carroxaitech/carrox-dock/releases/latest) 下载 `cdock-hub-v*-linux-x64.zip`，解压到 `/opt/carrox-dock`：
+从 [Releases](https://github.com/carroxaitech/carrox-dock/releases/latest) 下载 `carrox-dock-hub-v*-linux-x64.zip`，解压到 `/opt/carrox-dock`：
 
 ```bash
 mkdir -p /opt/carrox-dock
-unzip cdock-hub-v*-linux-x64.zip -d /opt/carrox-dock
+unzip carrox-dock-hub-v*-linux-x64.zip -d /opt/carrox-dock
 chmod +x /opt/carrox-dock/cdock-hub
 ```
 
@@ -31,7 +31,7 @@ DEVICE_TOKEN=替换为至少24位随机字符串
 ```bash
 cp /opt/carrox-dock/deploy/cdock-hub.service /etc/systemd/system/
 systemctl daemon-reload
-systemctl enable --now carrox-dock-hub
+systemctl enable --now cdock-hub
 curl -fsS http://127.0.0.1:3091/healthz
 ```
 
@@ -43,7 +43,7 @@ curl -fsS http://127.0.0.1:3091/healthz
 
 Hub 默认内置 `/updates/` 路由，帮助已接入此 Hub 的客户端免代理拉取 GitHub Release 更新包：
 
-- 默认仅放行携带正确 `DEVICE_TOKEN` 的授权设备（返回 `401` 拒绝未授权请求），并严格限制白名单仓库（默认 `carroxaitech/carrox-dock,carroxaitech/yy-claude`）。
+- 默认仅放行携带正确 `DEVICE_TOKEN` 的授权设备（返回 `401` 拒绝未授权请求），并严格限制白名单仓库（默认 `carroxaitech/carrox-dock,carroxaitech/claude-dock,carroxaitech/yy-claude`，同时兼容新老客户端）。
 - 二次开发自定义产品时，可在 `hub.env` 中追加：
   ```dotenv
   UPDATE_ALLOW_REPOS=your-org/your-product,carroxaitech/carrox-dock
@@ -53,4 +53,4 @@ Hub 默认内置 `/updates/` 路由，帮助已接入此 Hub 的客户端免代�
 ## 6. 更新前端或 Hub
 
 - 仅更新前端：直接替换 `/opt/carrox-dock/web/` 目录，无需重启 Hub 进程。
-- 更新 Hub 二进制：替换 `/opt/carrox-dock/cdock-hub` 后执行 `systemctl restart carrox-dock-hub`。
+- 更新 Hub 二进制：替换 `/opt/carrox-dock/cdock-hub` 后执行 `systemctl restart cdock-hub`。
