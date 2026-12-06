@@ -1,0 +1,20 @@
+{
+  "name": "@carroxdock/agent",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/main.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@carroxdock/shared": "workspace:*",
+    "@xterm/headless": "^6.0.0",
+    "fflate": "^0.8.3",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6"
+  }
+}

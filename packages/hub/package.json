@@ -1,0 +1,14 @@
+{
+  "name": "@carroxdock/hub",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@carroxdock/shared": "workspace:*",
+    "web-push": "^4.0.0"
+  }
+}
