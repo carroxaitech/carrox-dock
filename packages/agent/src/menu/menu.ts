@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { loadConfig, saveConfig, writeAccessUrl } from "../config";
+import type { AgentKind } from "@carroxdock/shared";
+import { loadConfig, loadRawConfig, saveConfig, writeAccessUrl } from "../config";
 import { ensureIdentity, rotateIdentity, ensureLocal } from "../identity";
 import { homeDir, identityPath } from "../paths";
 import { APP_VERSION } from "../main-shared";
@@ -16,6 +17,7 @@ export interface MenuIO {
 
 export type MenuAction =
   | { action: "open"; index: number }
+  | { action: "switchAgent" }
   | { action: "add" } | { action: "inputPath" } | { action: "continueLast" }
   | { action: "hub" } | { action: "update" }
   | { action: "qr" } | { action: "rotate" } | { action: "autostart" }
@@ -31,6 +33,7 @@ export function parseMenuChoice(raw: string, workDirsCount: number): MenuAction 
     return { action: "noop", raw };
   }
   switch (s) {
+    case "k": return { action: "switchAgent" };
     case "a": return { action: "add" };
     case "p": return { action: "inputPath" };
     case "c": return { action: "continueLast" };
@@ -50,7 +53,7 @@ export interface MenuDeps {
   home?: string;
   io?: MenuIO;
   ensureDaemonFn?: (home: string) => Promise<boolean>;
-  openSession?: (home: string, cwd: string, continueLast: boolean) => Promise<{ ok: boolean; code?: string; sessionId?: string; message?: string }>;
+  openSession?: (home: string, cwd: string, continueLast: boolean, agent?: AgentKind) => Promise<{ ok: boolean; code?: string; sessionId?: string; message?: string }>;
   /** 测试用：替代二维码绘制，返回要打印的文字（默认在控制台中临时换字体绘制，见 qr.ts） */
   qrTextFn?: (url: string, home: string) => Promise<string>;
   isFirstRun?: boolean;
@@ -93,12 +96,12 @@ function defaultIO(): MenuIO {
   return { print, readLine: createLineReader(rl, print) };
 }
 
-export async function defaultOpen(home: string, cwd: string, continueLast: boolean) {
+export async function defaultOpen(home: string, cwd: string, continueLast: boolean, agent?: AgentKind) {
   const local = ensureLocal(home);
   try {
     const r = await fetch(`http://127.0.0.1:${local.port}/local/open`, {
       method: "POST", headers: { "content-type": "application/json", "x-cd-secret": local.secret },
-      body: JSON.stringify({ cwd, continueLast, origin: "pc" }),
+      body: JSON.stringify({ cwd, continueLast, origin: "pc", ...(agent ? { agent } : {}) }),
     });
     return await r.json() as { ok: boolean; code?: string; sessionId?: string; message?: string };
   } catch (e) { return { ok: false, code: "daemon_unreachable", message: String(e).slice(0, 120) }; }
@@ -136,12 +139,14 @@ export async function runMenu(deps: MenuDeps = {}): Promise<number> {
   const health = await localHealth(home);
   const name = deviceName(cfg);
   const hubText = health ? (health.hub === "connected" ? "已连接" : health.hub === "error" ? "错误" : "连接中") : "未知";
+  let curAgent: AgentKind = cfg.defaultAgent ?? "claude";
+  const agentLabel = (a: AgentKind) => (a === "agy" ? "Antigravity (agy)" : "Claude Code (claude)");
   const printHeader = (link: string) => {
-    io.print(`Carrox Dock ${APP_VERSION}  设备：${name}`);
+    io.print(`Carrox Dock ${APP_VERSION}  设备：${name}  当前内核：${agentLabel(curAgent)}`);
     io.print(`守护进程：${health ? `运行中（${health.pid ?? "?"}）` : "未运行"}  Hub：${hubText}`);
     io.print(`访问链接：${link}（已保存到 state\\access-url.txt）`);
     cfg.workDirs.forEach((d, i) => io.print(`[${i + 1}] 打开会话：${d}`));
-    io.print("[a] 添加常用目录     [p] 输入路径打开（受 allowAnyDir 约束）   [c] 继续某目录上次会话   [u] 检查更新");
+    io.print("[k] 切换内核         [a] 添加常用目录     [p] 输入路径打开（受 allowAnyDir 约束）   [c] 继续某目录上次会话   [u] 检查更新");
     io.print("[m] 绑定应用         [q] 显示二维码       [r] 更换访问链接     [h] 远程服务   [s] 开机自启   [d] 诊断   [x] 退出");
   };
   // 显示二维码：默认在控制台中临时换字体绘制，扫码后恢复字体、清屏并重新显示菜单（P17）
@@ -163,10 +168,18 @@ export async function runMenu(deps: MenuDeps = {}): Promise<number> {
       switch (choice.action) {
         case "exit": return 0;
         case "noop": if (choice.raw.trim()) io.print("未知选项"); break;
+        case "switchAgent": {
+          curAgent = curAgent === "agy" ? "claude" : "agy";
+          const rawCfg = loadRawConfig(home);
+          rawCfg.defaultAgent = curAgent;
+          saveConfig(home, rawCfg);
+          io.print(`已切换当前内核为：${agentLabel(curAgent)}（按数字打开会话即生效）`);
+          break;
+        }
         case "open": {
           const cwd = cfg.workDirs[choice.index]!;
-          const r = await openSession(home, cwd, false);
-          io.print(r.ok ? `已打开会话 ${r.sessionId ?? ""}` : `打开失败：${r.code ?? "unknown"} ${r.message ?? ""}`);
+          const r = await openSession(home, cwd, false, curAgent);
+          io.print(r.ok ? `已打开会话（${agentLabel(curAgent)}）${r.sessionId ?? ""}` : `打开失败：${r.code ?? "unknown"} ${r.message ?? ""}`);
           break;
         }
         case "add": {
@@ -181,8 +194,8 @@ export async function runMenu(deps: MenuDeps = {}): Promise<number> {
         case "inputPath": {
           const p = await io.readLine("目录路径：");
           if (p && p.trim()) {
-            const r = await openSession(home, p.trim(), false);
-            io.print(r.ok ? `已打开会话 ${r.sessionId ?? ""}` : `打开失败：${r.code ?? "unknown"} ${r.message ?? ""}`);
+            const r = await openSession(home, p.trim(), false, curAgent);
+            io.print(r.ok ? `已打开会话（${agentLabel(curAgent)}）${r.sessionId ?? ""}` : `打开失败：${r.code ?? "unknown"} ${r.message ?? ""}`);
           }
           break;
         }
@@ -191,8 +204,8 @@ export async function runMenu(deps: MenuDeps = {}): Promise<number> {
           if (p && p.trim()) {
             const t = p.trim();
             const cwd = /^\d+$/.test(t) && cfg.workDirs[Number(t) - 1] ? cfg.workDirs[Number(t) - 1]! : t;
-            const r = await openSession(home, cwd, true);
-            io.print(r.ok ? `已打开会话 ${r.sessionId ?? ""}` : `打开失败：${r.code ?? "unknown"} ${r.message ?? ""}`);
+            const r = await openSession(home, cwd, true, curAgent);
+            io.print(r.ok ? `已打开会话（${agentLabel(curAgent)}）${r.sessionId ?? ""}` : `打开失败：${r.code ?? "unknown"} ${r.message ?? ""}`);
           }
           break;
         }

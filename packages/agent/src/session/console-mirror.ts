@@ -1,5 +1,40 @@
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import type { PtyProcess } from "./pty";
 import { Mirror9001Filter } from "./mirror-filter";
+
+const STD_OUTPUT_HANDLE = -11;
+const ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
+const DISABLE_NEWLINE_AUTO_RETURN = 0x0008;
+
+/**
+ * Windows 镜像终端输出模式修正（v2.0.1）：
+ * ConPTY（OpenConsole.exe）输出的纯 VT 流中，`\n` 语义是“仅下移一行、不回到第 0 列”，常紧跟 `\x1b[nD` 相对左移
+ * （例如 agy 的多行 Logo 与状态头）。Windows 控制台默认未开 DISABLE_NEWLINE_AUTO_RETURN，会导致 `\n` 把光标
+ * 拉回第 0 列、后续左移撞墙叠字。启动镜像时打开 0x0004 | 0x0008，退出时恢复原模式。
+ */
+export function enableWinStdoutVtRaw(): (() => void) | null {
+  if (process.platform !== "win32") return null;
+  try {
+    const k32 = dlopen("kernel32.dll", {
+      GetStdHandle: { args: [FFIType.i32], returns: FFIType.ptr },
+      GetConsoleMode: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+      SetConsoleMode: { args: [FFIType.ptr, FFIType.u32], returns: FFIType.i32 },
+    }).symbols;
+    const handle = k32.GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!handle) return null;
+    const orig = new Uint32Array(1);
+    if (!k32.GetConsoleMode(handle, ptr(orig))) return null;
+    const origMode = orig[0]!;
+    const nextMode = origMode | ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN;
+    if (nextMode === origMode) return null;
+    if (!k32.SetConsoleMode(handle, nextMode)) return null;
+    return () => {
+      try { k32.SetConsoleMode(handle, origMode); } catch { /* ignore */ }
+    };
+  } catch {
+    return null;
+  }
+}
 
 export interface MirrorStdin {
   on(event: "data", cb: (d: string | Uint8Array) => void): unknown;
@@ -64,6 +99,7 @@ export class ConsoleMirror {
   private onPcKey?: () => void;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingSize: WindowSize | null = null;
+  private restoreWinStdout: (() => void) | null = null;
   private started = false;
 
   constructor(opts: ConsoleMirrorOptions) {
@@ -94,6 +130,9 @@ export class ConsoleMirror {
     if (this.started) return;
     this.started = true;
     try { this.stdin.setRawMode?.(true); } catch { /* 非 TTY 时忽略 */ }
+    if (this.stdout === (process.stdout as unknown as MirrorStdout)) {
+      this.restoreWinStdout = enableWinStdoutVtRaw();
+    }
     this.stdin.on("data", (d) => this.handlePcInput(d));
     this.pty.onData((s) => this.handlePtyOutput(s));
     if (this.stdout.on) {
@@ -109,6 +148,8 @@ export class ConsoleMirror {
   stop(): void {
     if (this.resizeTimer) { clearTimeout(this.resizeTimer); this.resizeTimer = null; }
     try { this.filter.flush(); } catch { /* ignore */ }
+    try { this.restoreWinStdout?.(); } catch { /* ignore */ }
+    this.restoreWinStdout = null;
     try { this.stdin.setRawMode?.(false); } catch { /* ignore */ }
   }
 

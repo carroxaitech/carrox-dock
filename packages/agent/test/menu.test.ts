@@ -12,6 +12,7 @@ test("P11-S4 menu：输入解析（编号/字母/未知）", () => {
   expect(parseMenuChoice("1", 2)).toEqual({ action: "open", index: 0 });
   expect(parseMenuChoice(" 2 ", 2)).toEqual({ action: "open", index: 1 });
   expect(parseMenuChoice("3", 2).action).toBe("noop");
+  expect(parseMenuChoice("k", 2)).toEqual({ action: "switchAgent" });
   expect(parseMenuChoice("a", 2)).toEqual({ action: "add" });
   expect(parseMenuChoice("p", 2)).toEqual({ action: "inputPath" });
   expect(parseMenuChoice("c", 2)).toEqual({ action: "continueLast" });
@@ -34,23 +35,24 @@ test("P11-S4 menu：假 IO 驱动打开会话与退出", async () => {
     workDirs: [workDir], allowAnyDir: true, launcher: "test-inline", e2e: false,
   }), "utf8");
   const printed: string[] = [];
-  const inputs = ["1", "z", "x"];
+  const inputs = ["k", "1", "z", "x"];
   let i = 0;
   const io: MenuIO = {
     print: (l) => printed.push(l),
     readLine: async () => inputs[i++] ?? null,
   };
-  const opened: Array<{ cwd: string; cont: boolean }> = [];
+  const opened: Array<{ cwd: string; cont: boolean; agent?: string }> = [];
   const code = await runMenu({
     home, io,
     ensureDaemonFn: async () => true,
-    openSession: async (_h, cwd, cont) => { opened.push({ cwd, cont }); return { ok: true, sessionId: "sess-1" }; },
+    openSession: async (_h, cwd, cont, agent) => { opened.push({ cwd, cont, ...(agent ? { agent } : {}) }); return { ok: true, sessionId: "sess-1" }; },
     qrTextFn: async () => "QR",
   });
   expect(code).toBe(0);
   expect(printed.join("\n")).toContain(`Carrox Dock ${APP_VERSION}`);
   expect(printed.join("\n")).toContain("访问链接：");
-  expect(opened).toEqual([{ cwd: workDir, cont: false }]);
+  expect(opened).toEqual([{ cwd: workDir, cont: false, agent: "agy" }]);
+  expect(printed.some((l) => l.includes("已切换当前内核为：Antigravity (agy)"))).toBe(true);
   expect(printed.some((l) => l.includes("已打开会话"))).toBe(true);
 });
 

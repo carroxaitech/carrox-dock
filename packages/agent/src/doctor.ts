@@ -128,10 +128,10 @@ export async function runDoctor(home: string, deps: DoctorDeps = {}): Promise<Do
     add("Antigravity (agy)", defaultAgent !== "agy", defaultAgent === "agy" ? msg : "未安装（可选，安装后可多内核切换）", defaultAgent !== "agy");
   }
 
+  const ptyOk = deps.ptyCheckFn ? await deps.ptyCheckFn() : await ptySelfCheck();
   const ptyLabel = process.platform !== "win32"
     ? "POSIX 伪终端（Bun.Terminal）"
     : (ptyBackend() === "conpty" ? "随包新版 ConPTY" : "系统 ConPTY（未找到随包的 conpty.dll / OpenConsole.exe）");
-  const ptyOk = deps.ptyCheckFn ? await deps.ptyCheckFn() : await ptySelfCheck();
   add("伪终端", ptyOk, ptyOk ? `${ptyLabel} echo 自检通过` : "伪终端自检失败");
 
   const term = terminalCheckDetail(cfg?.launcher ?? "auto", deps.findTerminalFn ? deps.findTerminalFn() : (process.platform === "win32" ? findTerminal(whichExe) : null));
