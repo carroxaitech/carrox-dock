@@ -9,6 +9,28 @@
 - **飞书 / Telegram 原生体验**：本机长连接/长轮询直连，不经 Hub；工作期间自动静默降噪，切入飞书自动补齐近 3 轮对话，Telegram 静音落盘最终回复并自动注册原生命令菜单；任意 `/` 命令弹出的终端界面自动转为 2×4 按键卡片原地操控。
 - **Windows PC + Linux VPS 全平台**：Windows 支持 Windows Terminal / PowerShell 与便携产品外壳；Linux VPS 支持一行安装、自动降权全局 `cdock` 命令、`tmux` 后台持久化托管（SSH 随时 `tmux attach`）与 `systemd` 24/7 常驻。
 
+## 多端同步效果
+
+同一个 Agent 会话，在电脑终端、手机浏览器、Telegram 与飞书四端实时同步，任意一端作答即刻生效：
+
+<p align="center">
+  <strong>电脑终端（CLI）</strong><br /><br />
+  <img src="docs/screenshots/cli.png" alt="电脑终端（CLI）" width="640" />
+</p>
+
+<table align="center">
+  <tr>
+    <th align="center">手机浏览器（PWA）</th>
+    <th align="center">Telegram</th>
+    <th align="center">飞书</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/mobile-web.jpg" alt="手机浏览器（PWA）" width="250" /></td>
+    <td align="center"><img src="docs/screenshots/telegram.jpg" alt="Telegram" width="250" /></td>
+    <td align="center"><img src="docs/screenshots/feishu.jpg" alt="飞书" width="250" /></td>
+  </tr>
+</table>
+
 ## 架构
 
 ```text
