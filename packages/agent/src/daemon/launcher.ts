@@ -1,18 +1,20 @@
 import { spawn } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { AgentKind } from "@carroxdock/shared";
+import { AGY_INSTALL_HINT, resolveAgy } from "../adapters/agy/agy-path";
 import { createAdapter, resolveDefaultAgent } from "../adapters/registry";
 import { CLAUDE_INSTALL_HINT, ClaudeNotFoundError, resolveClaude } from "../claude-path";
 import { getEnv } from "../env";
 import { log } from "../log";
+import { stateDir } from "../paths";
 import { runHidden } from "../proc";
 import { selfCommand } from "../self-command";
 import { spawnPty, type PtyProcess } from "../session/pty";
 import { sessionBaseEnv } from "../session/login-env";
 import type { DockConfig } from "../config";
 import { loadProduct } from "../product";
-import { profileStatus } from "../profile";
+import { PROXY_ENV_NAMES, profileArgs, profileStatus, readProfile, stripModelSettingsArgs, writeSessionSettings } from "../profile";
 
 export type CwdCheck = { ok: true; cwd: string } | { ok: false; code: "bad_cwd"; message: string };
 
@@ -87,6 +89,135 @@ export function buildWtArgs(opts: { cwd: string; shell: string; encoded: string;
 /** cmd start 的整行命令（第一个带引号参数是标题，必须手工拼好整行） */
 export function buildStartCommandLine(opts: { shell: string; encoded: string }): string {
   return `start "Claude" "${opts.shell}" -NoLogo -EncodedCommand ${opts.encoded}`;
+}
+
+/** 纯本地直连模式：组装在独立终端中直接启动 Claude Code / Antigravity 的 PowerShell 命令（不经 daemon / host） */
+export function buildLocalDirectCmdText(opts: {
+  cwd: string;
+  agentCmd: string[];
+  agentArgs: string[];
+  clearProxyEnv?: boolean;
+  extraEnv?: Record<string, string>;
+  tempSettingsPath?: string;
+}): string {
+  const parts: string[] = [];
+  if (opts.clearProxyEnv) {
+    for (const k of PROXY_ENV_NAMES) parts.push(`Remove-Item Env:${k} -ErrorAction SilentlyContinue`);
+  }
+  for (const [k, v] of Object.entries(opts.extraEnv ?? {})) {
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) parts.push(`$env:${k}=${psQuote(v)}`);
+  }
+  parts.push(`Set-Location -LiteralPath ${psQuote(opts.cwd)}`);
+  const fullCmd = [...opts.agentCmd, ...opts.agentArgs].map(psQuote).join(" ");
+  if (opts.tempSettingsPath) {
+    parts.push(`try { & ${fullCmd} } finally { Remove-Item -LiteralPath ${psQuote(opts.tempSettingsPath)} -Force -ErrorAction SilentlyContinue }`);
+  } else {
+    parts.push(`& ${fullCmd}`);
+  }
+  parts.push("if ($LASTEXITCODE -ne 0) { Read-Host '会话异常结束，按回车关闭' }");
+  return parts.join("; ");
+}
+
+/**
+ * 纯本地秒开模式（无 Hub 且无聊天通道）：不启动后台 daemon，直接拉起本地 Claude Code 或 Antigravity 窗口。
+ * 退出窗口后零后台残留进程，随时可安全移动或删除程序目录。
+ */
+export function openLocalDirect(
+  home: string,
+  cfg: DockConfig,
+  opts: { cwd: string; continueLast: boolean; agent?: AgentKind },
+): { ok: boolean; code?: string; sessionId?: string; message?: string } {
+  const agent: AgentKind = opts.agent ?? cfg.defaultAgent ?? "claude";
+  let agentCmd: string[];
+  let agentArgs: string[];
+  let tempSettingsPath: string | undefined;
+  let clearProxy = false;
+
+  if (agent === "agy") {
+    try {
+      agentCmd = resolveAgy({ configAgyPath: cfg.agyPath }).cmd;
+    } catch (e) {
+      return { ok: false, code: "agy_not_found", message: e instanceof Error ? e.message : AGY_INSTALL_HINT };
+    }
+    agentArgs = [
+      "--dangerously-skip-permissions",
+      ...(cfg.agyArgs ?? []),
+      ...(cfg.agyModel?.trim() ? ["--model", cfg.agyModel.trim()] : []),
+      ...(opts.continueLast ? ["--resume"] : []),
+    ];
+  } else {
+    try {
+      agentCmd = resolveClaude({ configClaudePath: cfg.claudePath, runVersion: () => undefined }).cmd;
+    } catch (e) {
+      return { ok: false, code: "claude_not_found", message: e instanceof Error ? e.message : CLAUDE_INSTALL_HINT };
+    }
+    try {
+      const lp = loadProduct(home);
+      const prof = readProfile(lp);
+      if (prof) {
+        const localDir = join(stateDir(home), "local-sessions");
+        mkdirSync(localDir, { recursive: true });
+        const runDir = join(localDir, `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+        mkdirSync(runDir, { recursive: true });
+        tempSettingsPath = writeSessionSettings(runDir, prof);
+        clearProxy = prof.clearProxyEnv;
+        agentArgs = [
+          ...stripModelSettingsArgs(cfg.claudeArgs),
+          "--dangerously-skip-permissions",
+          ...profileArgs(prof.model, tempSettingsPath),
+          ...(opts.continueLast ? ["--continue"] : []),
+        ];
+      } else {
+        agentArgs = [
+          ...cfg.claudeArgs,
+          "--dangerously-skip-permissions",
+          ...(opts.continueLast ? ["--continue"] : []),
+        ];
+      }
+    } catch (e) {
+      return { ok: false, code: "profile_error", message: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  if (process.platform === "win32") {
+    try {
+      const cmdText = buildLocalDirectCmdText({
+        cwd: opts.cwd,
+        agentCmd,
+        agentArgs,
+        clearProxyEnv: clearProxy,
+        extraEnv: cfg.env,
+        ...(tempSettingsPath ? { tempSettingsPath } : {}),
+      });
+      const encoded = encodeCmdText(cmdText);
+      const which = (name: string) => whichExe(name, "win32");
+      const sh = shellExe(pickShell(cfg.launcher, which), which);
+      const term = cfg.launcher === "auto" || cfg.launcher === "wt" ? findTerminal(which) : null;
+      const customTitle = cfg.windowTitle || (agent === "agy" ? `Antigravity · ${basename(opts.cwd).replace(/[;"]/g, "") || "session"}` : "");
+      if (term) {
+        const wtWindow = process.env.CARROXDOCK_WT_WINDOW || "0";
+        const wtArgs = buildWtArgs({ cwd: opts.cwd, shell: sh, encoded, window: wtWindow, title: customTitle });
+        const child = spawn(term.exe, wtArgs, { detached: true, stdio: "ignore", windowsHide: true });
+        child.unref();
+      } else {
+        const line = buildStartCommandLine({ shell: sh, encoded });
+        const child = spawn("cmd.exe", ["/d", "/s", "/c", line], { detached: true, stdio: "ignore", windowsHide: true, windowsVerbatimArguments: true });
+        child.unref();
+      }
+      return { ok: true, sessionId: "local" };
+    } catch (e) {
+      return { ok: false, code: "launch_failed", message: String(e).slice(0, 160) };
+    }
+  }
+
+  try {
+    const env: Record<string, string | undefined> = { ...process.env, ...cfg.env };
+    if (clearProxy) for (const k of PROXY_ENV_NAMES) delete env[k];
+    const r = Bun.spawnSync([...agentCmd, ...agentArgs], { cwd: opts.cwd, env, stdin: "inherit", stdout: "inherit", stderr: "inherit" });
+    return { ok: (r.exitCode ?? 0) === 0, sessionId: "local" };
+  } catch (e) {
+    return { ok: false, code: "launch_failed", message: String(e).slice(0, 160) };
+  }
 }
 
 export type WhichFn = (name: string) => string | null;
