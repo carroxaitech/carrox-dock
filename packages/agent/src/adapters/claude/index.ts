@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { CLAUDE_INSTALL_HINT, ClaudeNotFoundError, resolveClaude } from "../../claude-path";
 import type { DockConfig } from "../../config";
 import { log } from "../../log";
@@ -90,9 +91,17 @@ export const claudeAdapter: AgentAdapter = {
     const mcpConfig = createSessionMcpConfig({ sessionId: ctx.sessionId, home: ctx.home });
     const claude = resolveClaude({ configClaudePath: ctx.config.claudePath, runVersion: () => undefined });
     const claudeSessionNew = crypto.randomUUID();
-    const profile = readProfile(ctx.product);
+    const profile = ctx.overrides?.settingsPath ? null : readProfile(ctx.product);
     let claudeArgs = ctx.config.claudeArgs;
-    if (profile) {
+    if (ctx.overrides?.settingsPath) {
+      claudeArgs = [
+        ...stripModelSettingsArgs(ctx.config.claudeArgs),
+        ...(ctx.overrides.model ? ["--model", ctx.overrides.model] : []),
+        "--settings",
+        ctx.overrides.settingsPath,
+      ];
+      log("info", "session", "session override settings applied", { settingsPath: ctx.overrides.settingsPath });
+    } else if (profile) {
       const settingsPath = writeSessionSettings(runDir(ctx.sessionId, ctx.home), profile);
       claudeArgs = [...stripModelSettingsArgs(ctx.config.claudeArgs), ...profileArgs(profile.model, settingsPath)];
       log("info", "session", "profile applied", { model: profile.model, clearProxy: profile.clearProxyEnv });
@@ -107,6 +116,19 @@ export const claudeAdapter: AgentAdapter = {
     });
     let env = buildClaudeEnv(ctx.baseEnv, ctx.config.env);
     if (profile?.clearProxyEnv) env = clearProxyEnv(env);
+    if (ctx.overrides?.envFile && existsSync(ctx.overrides.envFile)) {
+      const text = readFileSync(ctx.overrides.envFile, "utf8").replace(/^\uFEFF/, "");
+      for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eq = line.indexOf("=");
+        if (eq <= 0) continue;
+        const k = line.slice(0, eq).trim();
+        let v = line.slice(eq + 1).trim();
+        if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+        if (k) env[k] = v;
+      }
+    }
     return {
       argv,
       env,

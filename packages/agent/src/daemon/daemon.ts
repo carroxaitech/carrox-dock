@@ -178,7 +178,19 @@ export async function startDaemon(opts: { home?: string; config?: DockConfig; co
       registry.handleHostMessage(ws, msg);
     },
     onHostClose: (ws: HostWs) => registry.handleHostClose(ws),
-    onOpen: opts.onOpen ?? (async (body) => { refreshConfig(); return launcher.open({ cwd: body.cwd, continueLast: body.continueLast, origin: body.origin === "phone" ? "phone" : "pc", ...(body.agent ? { agent: body.agent } : {}) }); }),
+    onOpen: opts.onOpen ?? (async (body) => {
+      refreshConfig();
+      return launcher.open({
+        cwd: body.cwd,
+        continueLast: body.continueLast,
+        origin: body.origin === "phone" ? "phone" : "pc",
+        ...(body.agent ? { agent: body.agent } : {}),
+        ...(body.settingsPath ? { settingsPath: body.settingsPath } : {}),
+        ...(body.model ? { model: body.model } : {}),
+        ...(body.envFile ? { envFile: body.envFile } : {}),
+        ...(body.windowTitle ? { windowTitle: body.windowTitle } : {}),
+      });
+    }),
     onFileSend: async (body) => {
       refreshConfig();
       const target = body.target ?? "auto";

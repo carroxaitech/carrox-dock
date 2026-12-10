@@ -50,6 +50,7 @@ export function psQuote(v: string): string {
 export function buildSessionCmdText(opts: {
   cwd: string; sessionId: string; origin: "pc" | "phone"; continueLast: boolean;
   agent?: AgentKind;
+  settingsPath?: string; model?: string; envFile?: string;
   selfCmd: string[]; env: Record<string, string | undefined>;
 }): string {
   const parts: string[] = [];
@@ -60,7 +61,12 @@ export function buildSessionCmdText(opts: {
   }
   parts.push(`Set-Location -LiteralPath ${psQuote(opts.cwd)}`);
   const agentFlag = opts.agent ? ` --agent ${opts.agent}` : "";
-  parts.push(`& ${opts.selfCmd.map(psQuote).join(" ")} session --host-id ${psQuote(opts.sessionId)} --cwd ${psQuote(opts.cwd)} --origin ${opts.origin}${agentFlag}${opts.continueLast ? " --continue" : ""}`);
+  const extraFlags = [
+    opts.settingsPath ? ` --settings ${psQuote(opts.settingsPath)}` : "",
+    opts.model ? ` --model ${psQuote(opts.model)}` : "",
+    opts.envFile ? ` --env-file ${psQuote(opts.envFile)}` : "",
+  ].join("");
+  parts.push(`& ${opts.selfCmd.map(psQuote).join(" ")} session --host-id ${psQuote(opts.sessionId)} --cwd ${psQuote(opts.cwd)} --origin ${opts.origin}${agentFlag}${extraFlags}${opts.continueLast ? " --continue" : ""}`);
   parts.push("if ($LASTEXITCODE -ne 0) { Read-Host '会话异常结束，按回车关闭' }");
   return parts.join("; ");
 }
@@ -314,7 +320,16 @@ export function defaultExecWindow(launch: WindowLaunch): void {
   }
 }
 
-export interface OpenSessionRequest { cwd: string; continueLast: boolean; origin: "pc" | "phone"; agent?: AgentKind }
+export interface OpenSessionRequest {
+  cwd: string;
+  continueLast: boolean;
+  origin: "pc" | "phone";
+  agent?: AgentKind;
+  settingsPath?: string;
+  model?: string;
+  envFile?: string;
+  windowTitle?: string;
+}
 export type OpenSessionResult = { ok: true; sessionId: string } | { ok: false; code: string; message?: string };
 
 export interface LauncherOptions {
@@ -432,7 +447,14 @@ export class Launcher {
     // Linux / macOS（或显式指定 tmux / headless）：默认优先 tmux，未装 tmux 时自动退回 headless 纯后台
     if (platform !== "win32" || mode === "tmux" || mode === "headless") {
       const selfCmd = this.opts.selfCmd ?? selfCommand();
-      const sessionArgs = ["session", "--host-id", sessionId, "--cwd", cwd, "--origin", req.origin, ...(req.agent ? ["--agent", req.agent] : []), ...(req.continueLast ? ["--continue"] : [])];
+      const sessionArgs = [
+        "session", "--host-id", sessionId, "--cwd", cwd, "--origin", req.origin,
+        ...(req.agent ? ["--agent", req.agent] : []),
+        ...(req.settingsPath ? ["--settings", req.settingsPath] : []),
+        ...(req.model ? ["--model", req.model] : []),
+        ...(req.envFile ? ["--env-file", req.envFile] : []),
+        ...(req.continueLast ? ["--continue"] : []),
+      ];
       const baseEnv: Record<string, string> = {};
       for (const [k, v] of Object.entries(this.opts.envVars ?? process.env)) if (v !== undefined) baseEnv[k] = v;
       baseEnv.CARROXDOCK_HOME = this.opts.home;
@@ -460,10 +482,13 @@ export class Launcher {
     const cmdText = buildSessionCmdText({
       cwd, sessionId, origin: req.origin, continueLast: req.continueLast,
       ...(req.agent ? { agent: req.agent } : {}),
+      ...(req.settingsPath ? { settingsPath: req.settingsPath } : {}),
+      ...(req.model ? { model: req.model } : {}),
+      ...(req.envFile ? { envFile: req.envFile } : {}),
       selfCmd: this.opts.selfCmd ?? selfCommand(), env: this.opts.envVars ?? process.env,
     });
     const encoded = encodeCmdText(cmdText);
-    const titlePrefix = this.opts.config.windowTitle || (req.agent === "agy" ? `Antigravity · ${basename(cwd).replace(/[;"]/g, "") || "session"}` : "");
+    const titlePrefix = req.windowTitle || this.opts.config.windowTitle || (req.agent === "agy" ? `Antigravity · ${basename(cwd).replace(/[;"]/g, "") || "session"}` : "");
     try {
       const term = mode === "wt" || mode === "auto" ? findTerminal(which, this.opts.appDir) : null;
       if (mode === "wt" || (mode === "auto" && term)) {

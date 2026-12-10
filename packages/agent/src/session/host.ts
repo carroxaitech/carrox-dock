@@ -34,6 +34,9 @@ export interface SessionArgs {
   origin: "pc" | "phone";
   continueLast: boolean;
   agent?: AgentKind;
+  settingsPath?: string;
+  model?: string;
+  envFile?: string;
 }
 
 export function parseSessionArgs(flags: Record<string, string | boolean>): SessionArgs | null {
@@ -42,12 +45,18 @@ export function parseSessionArgs(flags: Record<string, string | boolean>): Sessi
   if (!hostId || !cwd) return null;
   const rawAgent = typeof flags.agent === "string" ? flags.agent.trim().toLowerCase() : "";
   const agent: AgentKind | undefined = rawAgent === "agy" ? "agy" : rawAgent === "claude" ? "claude" : undefined;
+  const settingsPath = typeof flags.settings === "string" && flags.settings.trim() ? flags.settings.trim() : undefined;
+  const model = typeof flags.model === "string" && flags.model.trim() ? flags.model.trim() : undefined;
+  const envFile = typeof flags["env-file"] === "string" && flags["env-file"].trim() ? flags["env-file"].trim() : undefined;
   return {
     hostId,
     cwd,
     origin: flags.origin === "phone" ? "phone" : "pc",
     continueLast: flags.continue === true || flags.continue === "true",
     ...(agent ? { agent } : {}),
+    ...(settingsPath ? { settingsPath } : {}),
+    ...(model ? { model } : {}),
+    ...(envFile ? { envFile } : {}),
   };
 }
 
@@ -401,6 +410,13 @@ export async function startSessionHost(args: SessionArgs & { home?: string }): P
     onPermissionAbort: (body) => { try { permissionAbortHandler?.(body); } catch { /* ignore */ } },
   });
 
+  const overrides = (args.settingsPath || args.model || args.envFile)
+    ? {
+      ...(args.settingsPath ? { settingsPath: args.settingsPath } : {}),
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.envFile ? { envFile: args.envFile } : {}),
+    }
+    : undefined;
   const prepared = adapter.prepareSession({
     home,
     sessionId: args.hostId,
@@ -412,6 +428,7 @@ export async function startSessionHost(args: SessionArgs & { home?: string }): P
     hookToken,
     hookBaseUrl: hookBase(hooks.port, hookToken),
     baseEnv: sessionBaseEnv(process.env),
+    ...(overrides ? { overrides } : {}),
   });
   const stdout = process.stdout as unknown as MirrorStdout;
   const initSize = initialPtySize(

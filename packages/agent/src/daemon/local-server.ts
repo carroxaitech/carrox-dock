@@ -34,7 +34,7 @@ export interface LocalServerHandlers {
   getSessions?: () => unknown[];
   onHostMessage?: (ws: HostWs, msg: unknown) => void;
   onHostClose?: (ws: HostWs) => void;
-  onOpen?: (body: { cwd: string; continueLast: boolean; origin: string; agent?: AgentKind }) => Promise<{ ok: boolean; code?: string; sessionId?: string; message?: string }>;
+  onOpen?: (body: { cwd: string; continueLast: boolean; origin: string; agent?: AgentKind; settingsPath?: string; model?: string; envFile?: string; windowTitle?: string }) => Promise<{ ok: boolean; code?: string; sessionId?: string; message?: string }>;
   onFileSend?: (body: FileSendRequest) => Promise<FileSendResponse>;
   onReloadIdentity?: () => Promise<void> | void;
   onPtyWrite?: (body: { sessionId: string; data: string }) => Promise<boolean> | boolean;
@@ -86,11 +86,27 @@ export function createLocalServer(opts: {
           return json(200, { ok: true, sessions });
         }
         if (req.method === "POST" && url.pathname === "/local/open") {
-          const body = (await req.json().catch(() => null)) as { cwd?: unknown; continueLast?: unknown; origin?: unknown; agent?: unknown } | null;
+          const body = (await req.json().catch(() => null)) as {
+            cwd?: unknown; continueLast?: unknown; origin?: unknown; agent?: unknown;
+            settingsPath?: unknown; model?: unknown; envFile?: unknown; windowTitle?: unknown;
+          } | null;
           if (!body || typeof body.cwd !== "string") return json(400, { ok: false, code: "invalid" });
           if (!handlers.onOpen) return json(501, { ok: false, code: "not_implemented" });
           const agent: AgentKind | undefined = body.agent === "agy" ? "agy" : body.agent === "claude" ? "claude" : undefined;
-          const r = await handlers.onOpen({ cwd: body.cwd, continueLast: body.continueLast === true, origin: typeof body.origin === "string" ? body.origin : "pc", ...(agent ? { agent } : {}) });
+          const settingsPath = typeof body.settingsPath === "string" && body.settingsPath.trim() ? body.settingsPath.trim() : undefined;
+          const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+          const envFile = typeof body.envFile === "string" && body.envFile.trim() ? body.envFile.trim() : undefined;
+          const windowTitle = typeof body.windowTitle === "string" && body.windowTitle.trim() ? body.windowTitle.trim() : undefined;
+          const r = await handlers.onOpen({
+            cwd: body.cwd,
+            continueLast: body.continueLast === true,
+            origin: typeof body.origin === "string" ? body.origin : "pc",
+            ...(agent ? { agent } : {}),
+            ...(settingsPath ? { settingsPath } : {}),
+            ...(model ? { model } : {}),
+            ...(envFile ? { envFile } : {}),
+            ...(windowTitle ? { windowTitle } : {}),
+          });
           return json(r.ok ? 200 : 400, r);
         }
         if (req.method === "POST" && url.pathname === "/local/file-send") {

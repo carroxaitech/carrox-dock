@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import type { DockConfig } from "../../config";
 import type { AdapterPrepareContext, AgentAdapter, NormalizedHookResult, PreparedLaunch, TrustSelectionStep } from "../types";
 import { buildAgyQuestionDecision, driveAgyQuestionDecision } from "./agy-decisions";
@@ -78,10 +79,11 @@ export function createAgyAdapter(): AgentAdapter {
     prepareSession(ctx: AdapterPrepareContext): PreparedLaunch {
       ensureAgyPlugin();
       const agy = resolveAgy({ configAgyPath: ctx.config.agyPath, runVersion: () => undefined });
+      const effectiveModel = ctx.overrides?.model !== undefined ? ctx.overrides.model : ctx.config.agyModel;
       const argv = buildAgyArgs({
         agyCmd: agy.cmd,
         continueLast: ctx.continueLast,
-        agyModel: ctx.config.agyModel,
+        agyModel: effectiveModel,
         agyArgs: ctx.config.agyArgs,
       });
 
@@ -89,6 +91,19 @@ export function createAgyAdapter(): AgentAdapter {
       for (const [k, v] of Object.entries(ctx.baseEnv)) if (v !== undefined) env[k] = v;
       for (const k of AGY_NESTED_ENV) delete env[k];
       Object.assign(env, ctx.config.env);
+      if (ctx.overrides?.envFile && existsSync(ctx.overrides.envFile)) {
+        const text = readFileSync(ctx.overrides.envFile, "utf8").replace(/^\uFEFF/, "");
+        for (const raw of text.split(/\r?\n/)) {
+          const line = raw.trim();
+          if (!line || line.startsWith("#")) continue;
+          const eq = line.indexOf("=");
+          if (eq <= 0) continue;
+          const k = line.slice(0, eq).trim();
+          let v = line.slice(eq + 1).trim();
+          if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+          if (k) env[k] = v;
+        }
+      }
 
       // 会话级门控环境变量：只有 Carrox Dock 托管启动的 agy 子进程才会激活 hook 与 send_file MCP
       env.CARROXDOCK_HOOK_URL = ctx.hookBaseUrl;

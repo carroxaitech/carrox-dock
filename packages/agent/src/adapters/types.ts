@@ -9,6 +9,17 @@ import type { LoadedProduct } from "../product";
 import type { TranscriptReader } from "../session/jsonl-reader";
 import type { ToolFormat } from "../session/tool-format";
 
+export interface SessionLaunchOverrides {
+  /** 会话级 Claude settings.json 路径（供外部多模型启动器如 carrox-switch 传入） */
+  settingsPath?: string;
+  /** 会话级模型名覆盖（agy 传 --model，claude 传 --model） */
+  model?: string;
+  /** 会话级 .env 文件路径（注入该会话子进程的环境变量，如 GEMINI_API_KEY / GOOGLE_GEMINI_BASE_URL / 代理） */
+  envFile?: string;
+  /** 会话级窗口标题覆盖 */
+  windowTitle?: string;
+}
+
 export interface AdapterPrepareContext {
   home: string;
   sessionId: string;
@@ -20,6 +31,7 @@ export interface AdapterPrepareContext {
   hookToken: string;
   hookBaseUrl: string;
   baseEnv: Record<string, string | undefined>;
+  overrides?: SessionLaunchOverrides;
 }
 
 export interface PreparedLaunch {

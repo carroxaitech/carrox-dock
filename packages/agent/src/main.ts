@@ -144,12 +144,16 @@ async function cmdPair(flags: Record<string, string | boolean>): Promise<number>
 async function cmdOpen(flags: Record<string, string | boolean>): Promise<number> {
   const home = homeDir();
   const cwd = typeof flags.cwd === "string" ? flags.cwd : "";
-  if (!cwd) { console.error("Usage: cdock open --cwd <dir> [--agent claude|agy] [--continue]"); return 2; }
+  if (!cwd) { console.error("Usage: cdock open --cwd <dir> [--agent claude|agy] [--continue] [--settings <path>] [--model <name>] [--env-file <path>] [--title <title>]"); return 2; }
   const rawAgent = typeof flags.agent === "string" ? flags.agent.trim().toLowerCase() : "";
   if (rawAgent && rawAgent !== "claude" && rawAgent !== "agy") {
     console.error("--agent 仅支持 claude 或 agy");
     return 2;
   }
+  const settingsPath = typeof flags.settings === "string" && flags.settings.trim() ? flags.settings.trim() : undefined;
+  const model = typeof flags.model === "string" && flags.model.trim() ? flags.model.trim() : undefined;
+  const envFile = typeof flags["env-file"] === "string" && flags["env-file"].trim() ? flags["env-file"].trim() : undefined;
+  const windowTitle = typeof flags.title === "string" && flags.title.trim() ? flags.title.trim() : undefined;
   const { ensureDaemon } = await import("./daemon/daemon");
   const up = await ensureDaemon(home);
   if (!up) { console.error("守护进程启动失败"); return 1; }
@@ -158,7 +162,16 @@ async function cmdOpen(flags: Record<string, string | boolean>): Promise<number>
   try {
     const r = await fetch(`http://127.0.0.1:${local.port}/local/open`, {
       method: "POST", headers: { "content-type": "application/json", "x-cd-secret": local.secret },
-      body: JSON.stringify({ cwd, continueLast: Boolean(flags.continue), origin: "pc", ...(rawAgent ? { agent: rawAgent } : {}) }),
+      body: JSON.stringify({
+        cwd,
+        continueLast: Boolean(flags.continue),
+        origin: "pc",
+        ...(rawAgent ? { agent: rawAgent } : {}),
+        ...(settingsPath ? { settingsPath } : {}),
+        ...(model ? { model } : {}),
+        ...(envFile ? { envFile } : {}),
+        ...(windowTitle ? { windowTitle } : {}),
+      }),
     });
     const body = await r.json() as { ok: boolean; code?: string; sessionId?: string; message?: string };
     if (!body.ok) { console.error(`打开失败：${body.code ?? "unknown"} ${body.message ?? ""}`); return 1; }
