@@ -26,7 +26,7 @@ test("路径推导正确", () => {
 
 test("P18-S17 项目根目录：测试临时目录与开发模式 dev-home 都落在项目自己的 tmp 下，不写到项目的上一级", () => {
   const root = projectRoot();
-  expect(existsSync(join(root, "BLUEPRINT.md"))).toBe(true);
+  expect(existsSync(join(root, "DESIGN_v2.md"))).toBe(true);
   expect(existsSync(join(root, "src", "package.json"))).toBe(true);
   expect(devProjectRoot()).toBe(root);
   expect(dir.startsWith(join(root, "tmp") + sep)).toBe(true);
